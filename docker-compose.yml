@@ -1,0 +1,9 @@
+services:
+  telegram-bot:
+    build: .
+    container_name: bot-resent
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
