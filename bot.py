@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.error import TelegramError
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -93,6 +94,29 @@ def add_admin(user_id: int) -> bool:
     admins.append(user_id)
     save_admins(admins)
     return True
+
+
+async def resolve_admin_target(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+) -> tuple[int | None, str | None]:
+    if update.message.reply_to_message and update.message.reply_to_message.from_user:
+        user = update.message.reply_to_message.from_user
+        return user.id, user.username
+
+    if not context.args:
+        return None, None
+
+    argument = context.args[0].strip()
+    if argument.lstrip("-").isdigit():
+        return int(argument), None
+
+    username = argument.lstrip("@")
+    try:
+        chat = await context.bot.get_chat(f"@{username}")
+        return chat.id, chat.username or username
+    except TelegramError:
+        return None, username
 
 
 def is_valid_email(email: str) -> bool:
@@ -241,23 +265,32 @@ async def new_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text("У вас немає прав для цієї команди.")
         return
 
-    if not context.args:
-        await update.message.reply_text(
-            "Використання: /new_admin <telegram_id>\n"
-            "Щоб дізнатися ID, користувач може надіслати /myid"
-        )
+    new_admin_id, username = await resolve_admin_target(update, context)
+    if new_admin_id is None:
+        if username:
+            await update.message.reply_text(
+                f"Не вдалося знайти користувача @{username}.\n"
+                "Користувач має хоча б раз написати боту /start, "
+                "або відповідайте командою на його повідомлення."
+            )
+        else:
+            await update.message.reply_text(
+                "Використання:\n"
+                "/new_admin <telegram_id>\n"
+                "/new_admin @username\n"
+                "Або відповідайте /new_admin на повідомлення користувача"
+            )
         return
 
-    try:
-        new_admin_id = int(context.args[0])
-    except ValueError:
-        await update.message.reply_text("Некоректний ID. Введіть числовий Telegram ID.")
-        return
-
+    username_text = f" (@{username})" if username else ""
     if add_admin(new_admin_id):
-        await update.message.reply_text(f"Адміна {new_admin_id} додано.")
+        await update.message.reply_text(
+            f"Адміна {new_admin_id}{username_text} додано."
+        )
     else:
-        await update.message.reply_text(f"Користувач {new_admin_id} вже є адміном.")
+        await update.message.reply_text(
+            f"Користувач {new_admin_id}{username_text} вже є адміном."
+        )
 
 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
